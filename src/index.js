@@ -14,6 +14,8 @@ import { lighting, SKY_PALETTE } from './light.js';
 export * from './sun.js';
 export * from './light.js';
 export * from './time.js';
+export * from './atmosphere.js';
+export * from './noise.js';
 
 /** Los climas que trae: datos { clouds, haze } de 0 a 1. Una app agrega los suyos con defineWeather. */
 export const WEATHER = /** @type {Record<string, { clouds: number, haze: number }>} */ ({

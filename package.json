@@ -1,13 +1,14 @@
 {
   "name": "threejs-climate-engine",
-  "version": "0.1.0",
-  "description": "El clima de una escena como datos: posición real del sol por lugar, fecha y hora, la luz y el cielo que salen de él, y la nubosidad. Núcleo puro (sin three ni DOM) y un adaptador para threejs-render-engine.",
+  "version": "0.2.0",
+  "description": "El clima de una escena como datos: posición real del sol por lugar, fecha y hora, la luz y el cielo que salen de él, y la nubosidad. Núcleo puro (sin three ni DOM), un adaptador para threejs-render-engine y un cielo físico con nubes volumétricas para three.",
   "type": "module",
   "license": "MIT",
   "author": "EasyIndustry",
   "exports": {
     ".": "./src/index.js",
-    "./render-engine": "./adapters/render-engine.js"
+    "./render-engine": "./adapters/render-engine.js",
+    "./sky": "./adapters/sky.js"
   },
   "files": ["src", "adapters", "examples", "LICENSE", "README.md"],
   "scripts": {

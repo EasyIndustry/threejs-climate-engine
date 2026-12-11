@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>threejs-climate-engine · cielo</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; font: 13px system-ui, sans-serif; background: #000; }
+    #panel { position: fixed; top: 12px; left: 12px; background: #fffd; padding: 10px 12px; border-radius: 8px; display: grid; gap: 6px; min-width: 280px; box-shadow: 0 2px 10px #0002; }
+    #panel label { display: grid; grid-template-columns: 80px 1fr 44px; align-items: center; gap: 8px; }
+    #panel output { font-variant-numeric: tabular-nums; text-align: right; color: #444; }
+    #info { font-variant-numeric: tabular-nums; color: #333; white-space: pre; }
+  </style>
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <div id="panel">
+    <label>Fecha <input id="fecha" type="date" value="2026-12-21"><span></span></label>
+    <label>Hora <input id="hora" type="range" min="0" max="1439" step="1" value="780"><output id="horaV"></output></label>
+    <label>Nubosidad <input id="nubes" type="range" min="0" max="1" step="0.01" value="0.35"><output id="nubesV"></output></label>
+    <label>Neblina <input id="neblina" type="range" min="0" max="1" step="0.01" value="0.05"><output id="neblinaV"></output></label>
+    <label>Viento → <input id="vdir" type="range" min="0" max="359" step="1" value="20"><output id="vdirV"></output></label>
+    <label>Viento m/s <input id="vvel" type="range" min="0" max="200" step="1" value="40"><output id="vvelV"></output></label>
+    <label>Calidad <select id="calidad"><option>baja</option><option selected>media</option><option>alta</option></select><span></span></label>
+    <label><span></span><span><input id="animar" type="checkbox"> animar (1 día = 60 s)</span><span></span></label>
+    <div id="info"></div>
+  </div>
+  <script type="module">
+    // El cielo (adapters/sky.js) con three pelado: domo de Preetham, estrellas y nubes volumétricas
+    // que siguen al clima. Escena en cm, como la app.
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { createClimate } from '../src/index.js';
+    import { createSky } from '../adapters/sky.js';
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 10, 20000);
+    camera.position.set(-760, 120, 980);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 520, 0);
+
+    const hemi = new THREE.HemisphereLight();
+    const sol = new THREE.DirectionalLight();
+    sol.castShadow = true;
+    sol.shadow.mapSize.set(2048, 2048);
+    Object.assign(sol.shadow.camera, { left: -800, right: 800, top: 800, bottom: -800, near: 10, far: 5000 });
+    sol.shadow.bias = -0.0004;
+    scene.add(hemi, sol, sol.target);
+
+    const mat = (c, r = 0.85, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+    const piso = new THREE.Mesh(new THREE.CircleGeometry(6000, 96).rotateX(-Math.PI / 2), mat('#9a9686'));
+    piso.receiveShadow = true;
+    scene.add(piso);
+    const cubo = (s, x, z, c, r, m) => { const b = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), mat(c, r, m)); b.position.set(x, s / 2, z); b.castShadow = b.receiveShadow = true; scene.add(b); return b; };
+    cubo(200, 0, 0, '#d9d2c4');
+    cubo(120, 260, -160, '#b5523b');
+    cubo(160, -280, -260, '#cccccc', 0.15, 1);   // metálico: refleja el entorno del cielo
+
+    // el clima y el cielo
+    const clima = createClimate({ lat: -34.6037, lon: -58.3816, timezone: 'America/Argentina/Buenos_Aires', date: '2026-12-21', time: '13:00', clouds: 0.35, haze: 0.05 });
+    const cielo = createSky({ THREE, climate: clima, radius: 400000, quality: 'media' });
+    scene.add(cielo.group);
+    scene.environment = cielo.environment(renderer, { every: 2 }); // opt-in: reflejos y luz de entorno del cielo
+    Object.assign(window, { clima, cielo, THREE, renderer, scene, camera, controls });
+
+    function aplicar(s) {
+      sol.position.fromArray(s.sun.direction).multiplyScalar(2500);
+      sol.color.set(s.sun.color); sol.intensity = 2.2 * s.sun.intensity;
+      hemi.color.set(s.ambient.sky); hemi.groundColor.set(s.ambient.ground); hemi.intensity = 0.6 * s.ambient.intensity;
+      scene.environmentIntensity = 0.45 * s.environment;
+      renderer.toneMappingExposure = 0.7 * s.exposure;
+      // la niebla con el color del horizonte del clima: el domo lleva su horizonte a ese mismo color
+      scene.fog = new THREE.Fog(s.sky.bottom, 3000 + 6000 * (1 - s.fog), 9000 + 9000 * (1 - s.fog));
+      const t = clima.times();
+      $('info').textContent =
+        `${s.local.date} ${s.local.time}   sol: az ${s.sun.azimuth.toFixed(0)}°  elev ${s.sun.elevation.toFixed(1)}°\n` +
+        `sale ${t.sunrise ?? '—'}  se pone ${t.sunset ?? '—'}   ${fps ? `${fps.toFixed(0)} fps` : ''}`;
+      const [h, m] = s.local.time.split(':').map(Number);
+      $('horaV').textContent = s.local.time;
+      if (!$('hora').matches(':active')) $('hora').value = h * 60 + m;
+    }
+    clima.onChange(aplicar);
+
+    const $ = (id) => document.getElementById(id);
+    const vista = () => {
+      $('nubesV').textContent = (+$('nubes').value).toFixed(2); $('neblinaV').textContent = (+$('neblina').value).toFixed(2);
+      $('vdirV').textContent = `${$('vdir').value}°`; $('vvelV').textContent = $('vvel').value;
+    };
+    const viento = () => { const a = +$('vdir').value * Math.PI / 180; cielo.set({ wind: [Math.sin(a), -Math.cos(a)], windSpeed: +$('vvel').value }); vista(); };
+    $('hora').oninput = () => clima.set({ time: +$('hora').value / 60 });
+    $('fecha').onchange = () => clima.set({ date: $('fecha').value });
+    $('nubes').oninput = () => { clima.set({ clouds: +$('nubes').value }); vista(); };
+    $('neblina').oninput = () => { clima.set({ haze: +$('neblina').value }); vista(); };
+    $('vdir').oninput = viento; $('vvel').oninput = viento;
+    $('calidad').onchange = () => cielo.set({ quality: $('calidad').value });
+    // el navegador restaura los controles al recargar: se vuelven a sus valores del HTML
+    for (const e of document.querySelectorAll('#panel input, #panel select')) {
+      if (e.type === 'checkbox') e.checked = e.defaultChecked;
+      else if (e.tagName === 'SELECT') e.value = [...e.options].find((o) => o.defaultSelected)?.value ?? e.value;
+      else e.value = e.defaultValue;
+    }
+    viento();
+
+    // medición: window.medirFps(120) deja el resultado en window.__fps; window.capturar('nombre') baja un JPG
+    let medir = null, fps = 0, cuadros = 0, t0 = performance.now();
+    window.medirFps = (n = 120) => { window.__fps = null; medir = { n, k: 0, t: performance.now() }; };
+    window.capturar = (nombre) => {
+      renderer.render(scene, camera);
+      const a = document.createElement('a'); a.download = `${nombre}.jpg`; a.href = renderer.domElement.toDataURL('image/jpeg', 0.9); a.click();
+    };
+
+    let antes = performance.now();
+    renderer.setAnimationLoop((ahora) => {
+      const dt = Math.min(0.1, (ahora - antes) / 1000); antes = ahora;
+      if ($('animar').checked) clima.advance(dt * 1440 / 60);
+      cielo.tick(dt);
+      controls.update();
+      renderer.render(scene, camera);
+      cuadros++;
+      if (ahora - t0 > 1000) { fps = cuadros * 1000 / (ahora - t0); cuadros = 0; t0 = ahora; }
+      if (medir && ++medir.k >= medir.n) { window.__fps = +(medir.n * 1000 / (performance.now() - medir.t)).toFixed(1); medir = null; }
+    });
+    addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+    vista(); aplicar(clima.state());
+  </script>
+</body>
+</html>
