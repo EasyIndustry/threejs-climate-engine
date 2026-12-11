@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.2.1 — 2026-12-11
+
+- Compatible con three 0.187: los ejemplos pasan a three 0.187.0 y a `PCFShadowMap` (three sacó
+  `PCFSoftShadowMap` y avisaba en la consola). El cielo, las nubes y el entorno PMREM andan igual
+  (probados con 0.187); el código no cambia.
+
 ## 0.2.0 — 2026-12-10
 
 - Cielo de verdad: `adapters/sky.js` (`threejs-climate-engine/sky`) con `createSky({ THREE, … })`:
