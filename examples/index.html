@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>threejs-climate-engine</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; font: 13px system-ui, sans-serif; }
+    #panel { position: fixed; top: 12px; left: 12px; background: #fffd; padding: 10px 12px; border-radius: 8px; display: grid; gap: 6px; min-width: 260px; box-shadow: 0 2px 10px #0002; }
+    #panel label { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; }
+    #info { font-variant-numeric: tabular-nums; color: #333; white-space: pre; }
+  </style>
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    } }
+  </script>
+</head>
+<body>
+  <div id="panel">
+    <label>Lugar <select id="lugar">
+      <option value="-34.6037,-58.3816,America/Argentina/Buenos_Aires">Buenos Aires</option>
+      <option value="40.4168,-3.7038,Europe/Madrid">Madrid</option>
+      <option value="64.1466,-21.9426,Atlantic/Reykjavik">Reikiavik</option>
+      <option value="0,-78.4678,America/Guayaquil">Quito (ecuador)</option>
+    </select></label>
+    <label>Fecha <input id="fecha" type="date" value="2026-06-21"></label>
+    <label>Hora <input id="hora" type="range" min="0" max="1439" step="5" value="540"></label>
+    <label>Norte <input id="norte" type="range" min="0" max="359" step="1" value="0"></label>
+    <label>Clima <select id="clima"></select></label>
+    <label><span></span><span><input id="animar" type="checkbox"> animar (1 día = 30 s)</span></label>
+    <div id="info"></div>
+  </div>
+  <script type="module">
+    // Ejemplo con three pelado (sin threejs-render-engine): el núcleo no depende de ningún motor.
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { createClimate, WEATHER } from '../src/index.js';
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(devicePixelRatio);
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 10, 20000);
+    camera.position.set(900, 650, 900);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 100, 0);
+
+    const hemi = new THREE.HemisphereLight();
+    const sol = new THREE.DirectionalLight();
+    sol.castShadow = true;
+    sol.shadow.mapSize.set(2048, 2048);
+    Object.assign(sol.shadow.camera, { left: -700, right: 700, top: 700, bottom: -700, near: 10, far: 4000 });
+    sol.shadow.bias = -0.0004;
+    scene.add(hemi, sol, sol.target);
+
+    // piso y una habitación de 4 × 3 m sin techo, con una ventana al norte y una puerta al este (cm)
+    const mat = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 });
+    const piso = new THREE.Mesh(new THREE.CircleGeometry(3000, 64).rotateX(-Math.PI / 2), mat('#cfc9bd'));
+    piso.receiveShadow = true;
+    scene.add(piso);
+    const pared = (w, h, x, y, z, rotY = 0) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 15), mat('#efe9df'));
+      m.position.set(x, y, z); m.rotation.y = rotY; m.castShadow = m.receiveShadow = true; scene.add(m);
+    };
+    // norte (-Z) con ventana de 160 × 120 a 90 cm del piso
+    pared(120, 260, -140, 130, -200); pared(120, 260, 140, 130, -200);
+    pared(160, 90, 0, 45, -200); pared(160, 50, 0, 235, -200);
+    pared(400, 260, 0, 130, 200);                                   // sur
+    pared(400, 260, -200, 130, 0, Math.PI / 2);                     // oeste
+    pared(150, 260, 200, 130, -125, Math.PI / 2); pared(150, 260, 200, 130, 125, Math.PI / 2); pared(100, 50, 200, 235, 0, Math.PI / 2); // este con puerta
+    const mesa = new THREE.Mesh(new THREE.BoxGeometry(120, 75, 70), mat('#8a6a4a'));
+    mesa.position.set(0, 37.5, 20); mesa.castShadow = mesa.receiveShadow = true; scene.add(mesa);
+
+    // el arco del sol en el día, a 1500 cm
+    const arco = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#f5a623' }));
+    const bola = new THREE.Mesh(new THREE.SphereGeometry(40, 16, 12), new THREE.MeshBasicMaterial({ color: '#ffd76a' }));
+    const N = new THREE.Mesh(new THREE.ConeGeometry(30, 90, 12).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#d33' }));
+    scene.add(arco, bola, N);
+
+    const clima = createClimate({ lat: -34.6037, lon: -58.3816, timezone: 'America/Argentina/Buenos_Aires', date: '2026-06-21', time: '09:00' });
+    window.clima = clima; // para jugar desde la consola: clima.set({ time: '18:00' }), clima.help()
+
+    const fondo = document.createElement('canvas'); fondo.width = 2; fondo.height = 256;
+    const fondoTex = new THREE.CanvasTexture(fondo); fondoTex.colorSpace = THREE.SRGBColorSpace;
+    scene.background = fondoTex;
+
+    function aplicar(s) {
+      const d = new THREE.Vector3(...s.sun.direction);
+      sol.position.copy(d.multiplyScalar(2000));
+      sol.color.set(s.sun.color); sol.intensity = 3 * s.sun.intensity;
+      hemi.color.set(s.ambient.sky); hemi.groundColor.set(s.ambient.ground); hemi.intensity = 1.1 * s.ambient.intensity;
+      renderer.toneMappingExposure = s.exposure;
+      const g = fondo.getContext('2d'), grad = g.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0, s.sky.top); grad.addColorStop(1, s.sky.bottom);
+      g.fillStyle = grad; g.fillRect(0, 0, 2, 256); fondoTex.needsUpdate = true;
+      scene.fog = s.fog > 0.01 ? new THREE.Fog(s.sky.bottom, 3000 * (1 - s.fog) + 100, 9000 * (1 - s.fog) + 800) : null;
+      bola.position.fromArray(s.sun.trueDirection).multiplyScalar(1500);
+      const t = clima.times();
+      document.getElementById('info').textContent =
+        `${s.local.date} ${s.local.time}  (UTC${s.local.offset >= 0 ? '+' : ''}${s.local.offset / 60})\n` +
+        `sol: azimut ${s.sun.azimuth.toFixed(1)}°  elevación ${s.sun.elevation.toFixed(1)}°\n` +
+        `sale ${t.sunrise ?? '—'}  mediodía ${t.solarNoon}  se pone ${t.sunset ?? '—'}${t.polar ? `  (${t.polar === 'day' ? 'día' : 'noche'} polar)` : ''}`;
+    }
+    function rehacerArco() {
+      arco.geometry.dispose();
+      arco.geometry = new THREE.BufferGeometry().setFromPoints(clima.path(10).filter((p) => p.elevation > -2).map((p) => new THREE.Vector3(...p.direction).multiplyScalar(1500)));
+      const n = clima.get().north * Math.PI / 180;
+      N.position.set(Math.sin(n) * 450, 5, -Math.cos(n) * 450); N.rotation.y = -n;
+    }
+    clima.onChange(aplicar);
+
+    const $ = (id) => document.getElementById(id);
+    for (const w of Object.keys(WEATHER)) $('clima').add(new Option(w, w));
+    $('hora').oninput = () => clima.set({ time: Number($('hora').value) / 60 });
+    $('fecha').onchange = () => { clima.set({ date: $('fecha').value }); rehacerArco(); };
+    $('norte').oninput = () => { clima.set({ north: Number($('norte').value) }); rehacerArco(); };
+    $('clima').onchange = () => clima.set({ weather: $('clima').value });
+    $('lugar').onchange = () => { const [lat, lon, timezone] = $('lugar').value.split(','); clima.set({ lat: Number(lat), lon: Number(lon), timezone }); rehacerArco(); };
+
+    let antes = performance.now();
+    renderer.setAnimationLoop((ahora) => {
+      const dt = (ahora - antes) / 1000; antes = ahora;
+      if ($('animar').checked) {
+        clima.advance(dt * 1440 / 30);
+        const m = clima.get().time.split(':'); $('hora').value = Number(m[0]) * 60 + Number(m[1]);
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    });
+    addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+    rehacerArco(); aplicar(clima.state());
+  </script>
+</body>
+</html>
